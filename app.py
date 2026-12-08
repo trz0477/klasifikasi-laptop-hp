@@ -139,7 +139,24 @@ with tab1:
     if hasil.empty:
         st.warning("Maaf, Perangkat yang anda cari tidak dapat ditemukan. Coba longgarkan range harga atau kurangi beberapa pilihan filter.")
     else:
-        tampil_df = hasil[kolom_tampil].copy()
+        c_sort1, c_sort2 = st.columns([2, 1])
+        kolom_sort = c_sort1.selectbox(
+            "Urutkan berdasarkan kolom",
+            kolom_tampil,
+            index=kolom_tampil.index("Harga_Rp") if "Harga_Rp" in kolom_tampil else 0,
+            key=f"sort_kol_{jenis}"
+        )
+        arah_sort = c_sort2.radio(
+            "Urutan",
+            ["Ascending (ASC)", "Descending (DESC)"],
+            horizontal=True,
+            key=f"sort_arah_{jenis}"
+        )
+
+        ascending_bool = arah_sort.startswith("Ascending")
+        hasil_terurut = hasil.sort_values(by=kolom_sort, ascending=ascending_bool, kind="mergesort")
+
+        tampil_df = hasil_terurut[kolom_tampil].copy()
         tampil_df["Harga_Rp"] = tampil_df["Harga_Rp"].apply(format_rp)
         st.dataframe(tampil_df, use_container_width=True, hide_index=True)
 
