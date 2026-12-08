@@ -15,6 +15,44 @@ st.title("Klasifikasi & Pencarian Laptop & Smartphone")
 def format_rp(nilai):
     return "Rp." + f"{int(nilai):,}".replace(",", ".")
 
+# Fungsi agregasi feature_importances_ Random Forest ke nama fitur asli
+def hitung_pentingnya_fitur(df_fitur, target_y, num_cols, cat_cols, n_estimators=100):
+    preproc = ColumnTransformer([
+        ("num", StandardScaler(), num_cols),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_cols)
+    ])
+    rf_pipe = Pipeline([
+        ("preproses", preproc),
+        ("model", RandomForestClassifier(n_estimators=n_estimators, random_state=42))
+    ])
+    rf_pipe.fit(df_fitur, target_y)
+
+    nama_fitur_olahn = rf_pipe.named_steps["preproses"].get_feature_names_out()
+    bobot_olahn = rf_pipe.named_steps["model"].feature_importances_
+
+    skor_asli = {col: 0.0 for col in df_fitur.columns}
+    for nama, bobot in zip(nama_fitur_olahn, bobot_olahn):
+        if nama.startswith("num__"):
+            kol_asal = nama.replace("num__", "", 1)
+        elif nama.startswith("cat__"):
+            sisa = nama.replace("cat__", "", 1)
+            # Cocokkan dengan nama kolom kategorikal asli terpanjang yang cocok di awal
+            kandidat = [c for c in cat_cols if sisa.startswith(f"{c}_")]
+            kol_asal = max(kandidat, key=len) if kandidat else sisa.split("_")[0]
+        else:
+            kol_asal = nama
+
+        if kol_asal in skor_asli:
+            skor_asli[kol_asal] += float(bobot)
+
+    hasil_df = pd.DataFrame({
+        "Fitur": list(skor_asli.keys()),
+        "Pengaruh_RF": list(skor_asli.values())
+    }).sort_values("Pengaruh_RF", ascending=False).reset_index(drop=True)
+
+    hasil_df["Persentase (%)"] = (hasil_df["Pengaruh_RF"] * 100).round(2)
+    return hasil_df
+
 # 1. Pilih Dataset
 jenis = st.selectbox("Pilih Perangkat", ["Laptop", "Smartphone (HP)"])
 
@@ -105,6 +143,11 @@ with tab1:
         tampil_df["Harga_Rp"] = tampil_df["Harga_Rp"].apply(format_rp)
         st.dataframe(tampil_df, use_container_width=True, hide_index=True)
 
+    # Siapkan fitur spesifikasi sekali untuk dipakai k-NN similarity & Random Forest importance
+    X_spek = df.drop(columns=buang)
+    num_spek = X_spek.select_dtypes(include="number").columns.tolist()
+    cat_spek = X_spek.select_dtypes(exclude="number").columns.tolist()
+
     # ------------------------------------------
     # PENCARIAN KEMIRIPAN DENGAN k-NN
     # ------------------------------------------
@@ -128,16 +171,12 @@ with tab1:
     )
     jumlah_mirip = c_k2.slider("Jumlah rekomendasi mirip", 1, 10, 5, key=f"knn_top_n_{jenis}")
 
-    X_mirip = df.drop(columns=buang)
-    num_mirip = X_mirip.select_dtypes(include="number").columns.tolist()
-    cat_mirip = X_mirip.select_dtypes(exclude="number").columns.tolist()
-
     preproses_mirip = ColumnTransformer([
-        ("num", StandardScaler(), num_mirip),
-        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_mirip)
+        ("num", StandardScaler(), num_spek),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_spek)
     ])
 
-    vektor_data = preproses_mirip.fit_transform(X_mirip)
+    vektor_data = preproses_mirip.fit_transform(X_spek)
     knn_cari = NearestNeighbors(n_neighbors=min(jumlah_mirip + 1, len(df)))
     knn_cari.fit(vektor_data)
 
@@ -149,6 +188,20 @@ with tab1:
     mirip_df = df.iloc[idx_hasil][kolom_tampil].copy()
     mirip_df["Harga_Rp"] = mirip_df["Harga_Rp"].apply(format_rp)
     st.dataframe(mirip_df, use_container_width=True, hide_index=True)
+
+    # ------------------------------------------
+    # TINGKAT KEPENTINGAN FITUR (RANDOM FOREST)
+    # ------------------------------------------
+    st.divider()
+    st.subheader("🌲 Fitur Paling Berpengaruh pada Kelas Harga (Random Forest)")
+    st.caption(f"Menunjukkan seberapa besar tiap spesifikasi memengaruhi penentuan `Kelas_Harga` pada dataset {jenis}.")
+
+    penting_df = hitung_pentingnya_fitur(X_spek, df["Kelas_Harga"], num_spek, cat_spek, n_estimators=100)
+    col_rf1, col_rf2 = st.columns([2, 1])
+    with col_rf1:
+        st.bar_chart(penting_df.set_index("Fitur")["Persentase (%)"])
+    with col_rf2:
+        st.dataframe(penting_df[["Fitur", "Persentase (%)"]], use_container_width=True, hide_index=True)
 
 # ==========================================
 # TAB 2: KLASIFIKASI k-NN & RANDOM FOREST
