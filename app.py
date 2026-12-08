@@ -4,7 +4,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from sklearn.neighbors import KNeighborsClassifier
+from sklearn.neighbors import KNeighborsClassifier, NearestNeighbors
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score
 
@@ -20,11 +20,13 @@ jenis = st.selectbox("Pilih Perangkat", ["Laptop", "Smartphone (HP)"])
 
 if jenis == "Laptop":
     df = pd.read_excel("Dataset_Laptop_Lengkap_2026_13_Merk_2400 (1).xlsx", sheet_name="Dataset_Laptop_2400")
+    kolom_model = "Model_Laptop"
     kolom_storage = "Penyimpanan_SSD_GB"
     kolom_tampil = ["Merek", "Model_Laptop", "Prosesor", "RAM_GB", "Penyimpanan_SSD_GB", "Jenis_Layar", "Ukuran_Layar_Inci", "Harga_Rp", "Kelas_Harga"]
     buang = ["No", "Model_Laptop", "Seri_Laptop", "Harga_Rp", "Era_Produk", "Kelas_Harga"]
 else:
     df = pd.read_excel("Dataset_Smartphone_Update_2026_20_Merk_2400.xlsx", sheet_name="Dataset_Smartphone_2400")
+    kolom_model = "Model_HP"
     kolom_storage = "Penyimpanan_GB"
     kolom_tampil = ["Merek", "Model_HP", "Prosesor", "RAM_GB", "Penyimpanan_GB", "Jenis_Layar", "Ukuran_Layar_Inci", "Harga_Rp", "Kelas_Harga"]
     buang = ["No", "Model_HP", "Seri_HP", "Varian_Warna", "Harga_Rp", "Era_Produk", "Kelas_Harga"]
@@ -94,9 +96,6 @@ with tab1:
     if layar_pilih:
         hasil = hasil[hasil["Jenis_Layar"].isin(layar_pilih)]
 
-    if layar_pilih:
-        hasil = hasil[hasil["Jenis_Layar"].isin(layar_pilih)]
-
     st.write(f"**Ditemukan {len(hasil)} produk yang sesuai:**")
 
     if hasil.empty:
@@ -105,6 +104,51 @@ with tab1:
         tampil_df = hasil[kolom_tampil].copy()
         tampil_df["Harga_Rp"] = tampil_df["Harga_Rp"].apply(format_rp)
         st.dataframe(tampil_df, use_container_width=True, hide_index=True)
+
+    # ------------------------------------------
+    # PENCARIAN KEMIRIPAN DENGAN k-NN
+    # ------------------------------------------
+    st.divider()
+    st.subheader("🔎 Cari Perangkat Paling Mirip (k-NN Similarity)")
+
+    opsi_df = df.reset_index().copy()
+    opsi_df["Label_Perangkat"] = (
+        opsi_df["Merek"].astype(str) + " - " +
+        opsi_df[kolom_model].astype(str) + " (" +
+        opsi_df["RAM_GB"].astype(str) + "GB / " +
+        opsi_df[kolom_storage].astype(str) + "GB - " +
+        opsi_df["Harga_Rp"].apply(format_rp) + ")"
+    )
+
+    c_k1, c_k2 = st.columns([3, 1])
+    pilihan_label = c_k1.selectbox(
+        "Pilih perangkat acuan:",
+        opsi_df["Label_Perangkat"].tolist(),
+        key=f"knn_acuan_{jenis}"
+    )
+    jumlah_mirip = c_k2.slider("Jumlah rekomendasi mirip", 1, 10, 5, key=f"knn_top_n_{jenis}")
+
+    X_mirip = df.drop(columns=buang)
+    num_mirip = X_mirip.select_dtypes(include="number").columns.tolist()
+    cat_mirip = X_mirip.select_dtypes(exclude="number").columns.tolist()
+
+    preproses_mirip = ColumnTransformer([
+        ("num", StandardScaler(), num_mirip),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_mirip)
+    ])
+
+    vektor_data = preproses_mirip.fit_transform(X_mirip)
+    knn_cari = NearestNeighbors(n_neighbors=min(jumlah_mirip + 1, len(df)))
+    knn_cari.fit(vektor_data)
+
+    idx_acuan = opsi_df.loc[opsi_df["Label_Perangkat"] == pilihan_label, "index"].iloc[0]
+    _, indeks_tetangga = knn_cari.kneighbors(vektor_data[idx_acuan:idx_acuan + 1])
+
+    idx_hasil = [i for i in indeks_tetangga[0] if i != idx_acuan][:jumlah_mirip]
+
+    mirip_df = df.iloc[idx_hasil][kolom_tampil].copy()
+    mirip_df["Harga_Rp"] = mirip_df["Harga_Rp"].apply(format_rp)
+    st.dataframe(mirip_df, use_container_width=True, hide_index=True)
 
 # ==========================================
 # TAB 2: KLASIFIKASI k-NN & RANDOM FOREST
